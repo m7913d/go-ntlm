@@ -56,11 +56,9 @@ func MacsEqual(slice1, slice2 []byte) bool {
 
 func utf16FromString(s string) []byte {
 	encoded := utf16.Encode([]rune(s))
-	// TODO: I'm sure there is an easier way to do the conversion from utf16 to bytes
-	result := zeroBytes(len(encoded) * 2)
-	for i := 0; i < len(encoded); i++ {
-		result[i*2] = byte(encoded[i])
-		result[i*2+1] = byte(encoded[i] << 8)
+	result := make([]byte, len(encoded)*2)
+	for i, c := range encoded {
+		binary.LittleEndian.PutUint16(result[i*2:], c)
 	}
 	return result
 }

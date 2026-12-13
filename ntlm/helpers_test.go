@@ -33,3 +33,26 @@ func TestMacsEqualsFail(t *testing.T) {
 		t.Errorf("Expected MacsEqual(%v, %v) to be false", firstSlice, secondSlice)
 	}
 }
+
+func TestUtf16FromStringNonASCII(t *testing.T) {
+	cases := []struct {
+		in       string
+		expected string
+	}{
+		{"User", "5500730065007200"},
+		{"é", "e900"}, // U+00E9, high byte is zero
+		{"Ā", "0001"}, // U+0100
+		{"€", "ac20"}, // U+20AC
+		{"Пароль", "1f04300440043e043b044c04"},
+		{"😀", "3dd800de"}, // U+1F600, surrogate pair D83D DE00
+	}
+	for _, c := range cases {
+		result := utf16FromString(c.in)
+		if hex.EncodeToString(result) != c.expected {
+			t.Errorf("utf16FromString(%q) = %s, expected %s", c.in, hex.EncodeToString(result), c.expected)
+		}
+		if back := utf16ToString(result); back != c.in {
+			t.Errorf("utf16ToString(utf16FromString(%q)) = %q", c.in, back)
+		}
+	}
+}
