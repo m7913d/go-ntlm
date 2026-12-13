@@ -205,16 +205,51 @@ func (n *V2ServerSession) ProcessNegotiateMessage(nm *NegotiateMessage) (err err
 	return
 }
 
-func (n *V2ServerSession) GenerateChallengeMessage() (cm *ChallengeMessage, err error) {
-	cm = new(ChallengeMessage)
-	cm.Signature = []byte("NTLMSSP\x00")
-	cm.MessageType = uint32(2)
-	cm.TargetName, _ = CreateBytePayload(make([]byte, 0))
+// connectionOrientedServerFlags are the flags a connection-oriented server
+// returns when the client asks for them in its NEGOTIATE message.
+// NTLMSSP_NEGOTIATE_LM_KEY is left out: it conflicts with extended session
+// security and has no meaning for NTLMv2.
+var connectionOrientedServerFlags = []NegotiateFlag{
+	NTLMSSP_NEGOTIATE_UNICODE,
+	NTLMSSP_REQUEST_TARGET,
+	NTLMSSP_NEGOTIATE_SIGN,
+	NTLMSSP_NEGOTIATE_SEAL,
+	NTLMSSP_NEGOTIATE_NTLM,
+	NTLMSSP_NEGOTIATE_ALWAYS_SIGN,
+	NTLMSSP_NEGOTIATE_EXTENDED_SESSIONSECURITY,
+	NTLMSSP_NEGOTIATE_VERSION,
+	NTLMSSP_NEGOTIATE_128,
+	NTLMSSP_NEGOTIATE_KEY_EXCH,
+	NTLMSSP_NEGOTIATE_56,
+}
 
-        flags := NegotiateFlags(0)
+// challengeFlags returns the CHALLENGE flags for a connection-oriented
+// exchange (MS-NLMP 3.2.5.1.1): the client's NEGOTIATE flags that the server
+// supports, plus NTLM, TARGET_INFO and TARGET_TYPE_SERVER, and OEM when the
+// client did not ask for UNICODE. DATAGRAM and IDENTIFY are never set.
+func challengeFlags(client NegotiateFlags) NegotiateFlags {
+	flags := NegotiateFlags(0)
+	for _, f := range connectionOrientedServerFlags {
+		if f.IsSet(client) {
+			flags = f.Set(flags)
+		}
+	}
+	if !NTLMSSP_NEGOTIATE_UNICODE.IsSet(flags) {
+		flags = NTLM_NEGOTIATE_OEM.Set(flags)
+	}
+	flags = NTLMSSP_NEGOTIATE_NTLM.Set(flags)
+	flags = NTLMSSP_NEGOTIATE_TARGET_INFO.Set(flags)
+	flags = NTLMSSP_TARGET_TYPE_SERVER.Set(flags)
+	return flags
+}
+
+// defaultChallengeFlags are the flags sent when there is no NEGOTIATE message
+// to answer, as in connectionless mode.
+func defaultChallengeFlags() NegotiateFlags {
+	flags := NegotiateFlags(0)
 	flags = NTLMSSP_NEGOTIATE_KEY_EXCH.Set(flags)
 	flags = NTLMSSP_NEGOTIATE_VERSION.Set(flags)
-        flags = NTLMSSP_NEGOTIATE_EXTENDED_SESSIONSECURITY.Set(flags)
+	flags = NTLMSSP_NEGOTIATE_EXTENDED_SESSIONSECURITY.Set(flags)
 	flags = NTLMSSP_NEGOTIATE_TARGET_INFO.Set(flags)
 	flags = NTLMSSP_NEGOTIATE_IDENTIFY.Set(flags)
 	flags = NTLMSSP_NEGOTIATE_ALWAYS_SIGN.Set(flags)
@@ -224,25 +259,60 @@ func (n *V2ServerSession) GenerateChallengeMessage() (cm *ChallengeMessage, err 
 	flags = NTLMSSP_REQUEST_TARGET.Set(flags)
 	flags = NTLMSSP_NEGOTIATE_UNICODE.Set(flags)
 	flags = NTLMSSP_NEGOTIATE_128.Set(flags)
+	return flags
+}
 
-	cm.NegotiateFlags = flags
+// GenerateChallengeMessage builds the CHALLENGE message.
+//
+// In connection-oriented mode, after ProcessNegotiateMessage, the flags answer
+// the client's NEGOTIATE message (see challengeFlags), and TargetName is the
+// server's computer name when the client sets REQUEST_TARGET. Otherwise the
+// fixed default flags are used. TargetInfo leaves out names that are not set.
+func (n *V2ServerSession) GenerateChallengeMessage() (cm *ChallengeMessage, err error) {
+	cm = new(ChallengeMessage)
+	cm.Signature = []byte("NTLMSSP\x00")
+	cm.MessageType = uint32(2)
+	cm.TargetName, _ = CreateBytePayload(make([]byte, 0))
+
+	if n.mode == ConnectionOrientedMode && n.negotiateMessage != nil {
+		cm.NegotiateFlags = challengeFlags(n.negotiateMessage.NegotiateFlags)
+		if NTLMSSP_REQUEST_TARGET.IsSet(cm.NegotiateFlags) {
+			if NTLMSSP_NEGOTIATE_UNICODE.IsSet(cm.NegotiateFlags) {
+				cm.TargetName, _ = CreateStringPayload(n.computerName)
+			} else {
+				cm.TargetName, _ = CreateBytePayload([]byte(n.computerName))
+			}
+		}
+	} else {
+		cm.NegotiateFlags = defaultChallengeFlags()
+	}
 
 	n.serverChallenge = randomBytes(8)
 	cm.ServerChallenge = n.serverChallenge
 	cm.Reserved = make([]byte, 8)
 
-	// Create the AvPairs we need
+	// Create the AvPairs we need. Windows rejects empty names, so names
+	// that are not set are left out.
 	pairs := new(AvPairs)
-	pairs.AddAvPairString(MsvAvNbDomainName, n.domainName)
-	pairs.AddAvPairString(MsvAvNbComputerName, n.computerName)
-	pairs.AddAvPairString(MsvAvDnsDomainName, n.dnsDomainName)
-	pairs.AddAvPairString(MsvAvDnsComputerName, n.dnsComputerName)
-	pairs.AddAvPairString(MsvAvDnsTreeName, n.dnsTreeName)
+	for _, p := range []struct {
+		id    AvPairType
+		value string
+	}{
+		{MsvAvNbDomainName, n.domainName},
+		{MsvAvNbComputerName, n.computerName},
+		{MsvAvDnsDomainName, n.dnsDomainName},
+		{MsvAvDnsComputerName, n.dnsComputerName},
+		{MsvAvDnsTreeName, n.dnsTreeName},
+	} {
+		if p.value != "" {
+			pairs.AddAvPairString(p.id, p.value)
+		}
+	}
 	pairs.AddAvPair(MsvAvEOL, make([]byte, 0))
 	cm.TargetInfo = pairs
 
 	cm.Version = &VersionStruct{ProductMajorVersion: uint8(5), ProductMinorVersion: uint8(1), ProductBuild: uint16(2600), NTLMRevisionCurrent: uint8(15)}
-        n.challengeMessage = cm
+	n.challengeMessage = cm
 	return cm, nil
 }
 
