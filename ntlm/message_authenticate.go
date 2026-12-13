@@ -78,13 +78,18 @@ func ParseAuthenticateMessage(body []byte, ntlmVersion int) (*AuthenticateMessag
 		return nil, err
 	}
 
-	if ntlmVersion == 2 {
-		am.LmV2Response, err = ReadLmV2Response(am.LmChallengeResponse.Payload)
-	} else {
-		am.LmV1Response, err = ReadLmV1Response(am.LmChallengeResponse.Payload)
-	}
-	if err != nil {
-		return nil, err
+	// The LmChallengeResponse may be empty: NTLMv2 clients do not have to
+	// send one (MS-NLMP 3.3.2), and the Windows App on macOS, iOS and Android
+	// sends none. Leave LmV1Response/LmV2Response nil in that case.
+	if len(am.LmChallengeResponse.Payload) > 0 {
+		if ntlmVersion == 2 {
+			am.LmV2Response, err = ReadLmV2Response(am.LmChallengeResponse.Payload)
+		} else {
+			am.LmV1Response, err = ReadLmV1Response(am.LmChallengeResponse.Payload)
+		}
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	am.NtChallengeResponseFields, err = ReadBytePayload(20, body)
@@ -187,7 +192,7 @@ func ParseAuthenticateMessage(body []byte, ntlmVersion int) (*AuthenticateMessag
 func (a *AuthenticateMessage) ClientChallenge() (response []byte) {
 	if a.NtlmV2Response != nil {
 		response = a.NtlmV2Response.NtlmV2ClientChallenge.ChallengeFromClient
-	} else if a.NtlmV1Response != nil && NTLMSSP_NEGOTIATE_EXTENDED_SESSIONSECURITY.IsSet(a.NegotiateFlags) {
+	} else if a.NtlmV1Response != nil && a.LmV1Response != nil && NTLMSSP_NEGOTIATE_EXTENDED_SESSIONSECURITY.IsSet(a.NegotiateFlags) {
 		response = a.LmV1Response.Response[0:8]
 	}
 
