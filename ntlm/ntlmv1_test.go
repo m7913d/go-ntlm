@@ -236,3 +236,10 @@ func TestNTLMv1WithClientChallenge(t *testing.T) {
 	checkV1Value(t, "SealKey", server.ClientSealingKey, "04dd7f014d8504d265a25cc86a3a7c06", nil)
 	checkV1Value(t, "SignKey", server.ClientSigningKey, "60e799be5c72fc92922ae8ebe961fb8d", nil)
 }
+
+// The NT hash is MD4 over the UTF-16LE password. Expected value computed
+// independently with golang.org/x/crypto/md4, which reproduces the MS-NLMP
+// 4.2.2.1.2 sample value for "Password".
+func TestNTOWFv1NonLatin1(t *testing.T) {
+	checkV1Value(t, "NTOWFv1", ntowfv1("Pa€€word"), "8d9516c496b92d78f70cf3048ac0a8c2", nil)
+}

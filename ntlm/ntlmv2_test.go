@@ -31,6 +31,22 @@ func TestNTOWFv2(t *testing.T) {
 	}
 }
 
+// Non-Latin-1 credentials. Expected values were computed independently with
+// golang.org/x/crypto/md4 and unicode/utf16, which reproduce the MS-NLMP
+// 4.2.4.1.1 sample value above.
+func TestNTOWFv2NonLatin1(t *testing.T) {
+	cases := []struct {
+		user, passwd, domain, expected string
+	}{
+		{"User", "Pa€€word", "Domain", "140fc47cefd35b2de07b5efdb9cef3e6"},
+		{"Пользователь", "Пароль", "Домен", "246302268c1025439327d285903d0e6c"},
+	}
+	for _, c := range cases {
+		result := ntowfv2(c.user, c.passwd, c.domain)
+		checkV2Value(t, "NTOWFv2("+c.user+")", result, c.expected, nil)
+	}
+}
+
 func TestNTLMv2(t *testing.T) {
 	flags := NegotiateFlags(0)
 	flags = NTLMSSP_NEGOTIATE_KEY_EXCH.Set(flags)
