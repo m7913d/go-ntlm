@@ -100,3 +100,15 @@ func TestAuthenticateNtlmV2(t *testing.T) {
 
 	}
 }
+
+// An NTLMv1 message with extended session security and no LM response must
+// not panic when the client challenge is read.
+func TestClientChallengeV1WithoutLmResponse(t *testing.T) {
+	am := &AuthenticateMessage{
+		NtlmV1Response: &NtlmV1Response{},
+		NegotiateFlags: NTLMSSP_NEGOTIATE_EXTENDED_SESSIONSECURITY.Set(0),
+	}
+	if c := am.ClientChallenge(); c != nil {
+		t.Errorf("ClientChallenge() = %x, want nil", c)
+	}
+}

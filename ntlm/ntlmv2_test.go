@@ -392,3 +392,70 @@ func TestWindowsTimeConversion(t *testing.T) {
 	result := timeToWindowsFileTime(unix)
 	checkV2Value(t, "Timestamp", result, "0090d336b734c301", nil)
 }
+
+// runNTLMv2WithEmptyLm authenticates against a server that knows
+// serverPassword, with an AUTHENTICATE message whose LmChallengeResponse is
+// empty, as the Windows App on macOS, iOS and Android sends it.
+func runNTLMv2WithEmptyLm(t *testing.T, serverPassword string) error {
+	client := new(V2ClientSession)
+	client.SetUserInfo("User", "Password", "Domain")
+
+	server := new(V2ServerSession)
+	server.SetUserInfo("User", serverPassword, "Domain")
+
+	negotiate, err := client.GenerateNegotiateMessage()
+	if err != nil {
+		t.Fatalf("Could not generate negotiate message: %s", err)
+	}
+	server.ProcessNegotiateMessage(negotiate)
+	challenge, err := server.GenerateChallengeMessage()
+	if err != nil {
+		t.Fatalf("Could not generate challenge message: %s", err)
+	}
+	client.ProcessChallengeMessage(challenge)
+	authenticateOut, err := client.GenerateAuthenticateMessage()
+	if err != nil {
+		t.Fatalf("Could not generate authenticate message: %s", err)
+	}
+	authenticateOut.LmChallengeResponse, _ = CreateBytePayload([]byte{})
+
+	authenticateIn, err := ParseAuthenticateMessage(authenticateOut.Bytes(), 2)
+	if err != nil {
+		t.Fatalf("Could not parse authenticate message with an empty LM response: %s", err)
+	}
+	if authenticateIn.LmV2Response != nil {
+		t.Errorf("LmV2Response should be nil for an empty LM response")
+	}
+	return server.ProcessAuthenticateMessage(authenticateIn)
+}
+
+func TestNTLMv2EmptyLmResponse(t *testing.T) {
+	if err := runNTLMv2WithEmptyLm(t, "Password"); err != nil {
+		t.Errorf("Failed to authenticate with an empty LM response: %s", err)
+	}
+}
+
+func TestNTLMv2EmptyLmResponseWrongPassword(t *testing.T) {
+	if err := runNTLMv2WithEmptyLm(t, "Password2"); err == nil {
+		t.Errorf("Authentication succeeded with wrong password and an empty LM response")
+	}
+}
+
+// A truncated LM response is still rejected; only an empty one is accepted.
+func TestParseAuthenticateTruncatedLmResponse(t *testing.T) {
+	client := new(V2ClientSession)
+	client.SetUserInfo("User", "Password", "Domain")
+	server := new(V2ServerSession)
+	negotiate, _ := client.GenerateNegotiateMessage()
+	server.ProcessNegotiateMessage(negotiate)
+	challenge, _ := server.GenerateChallengeMessage()
+	client.ProcessChallengeMessage(challenge)
+
+	for _, n := range []int{1, 23} {
+		authenticate, _ := client.GenerateAuthenticateMessage()
+		authenticate.LmChallengeResponse, _ = CreateBytePayload(make([]byte, n))
+		if _, err := ParseAuthenticateMessage(authenticate.Bytes(), 2); err == nil {
+			t.Errorf("Parsing an LM response of %d bytes should fail", n)
+		}
+	}
+}
